@@ -13887,6 +13887,48 @@
         "title": "MemberLoanIntegrityRes",
         "type": "object"
       },
+      "MemberLoanInterestFreeBalanceRes": {
+        "description": "One interest-free loan still owed, on the summary's date. Balances of zero are left out.",
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "member_to_company",
+              "company_to_member"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "member_display_name": {
+            "title": "Member Display Name",
+            "type": "string"
+          },
+          "member_role": {
+            "enum": [
+              "lender",
+              "yarden"
+            ],
+            "title": "Member Role",
+            "type": "string"
+          },
+          "plain_description": {
+            "title": "Plain Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member_role",
+          "member_display_name",
+          "direction",
+          "balance",
+          "plain_description"
+        ],
+        "title": "MemberLoanInterestFreeBalanceRes",
+        "type": "object"
+      },
       "MemberLoanLedgerRes": {
         "properties": {
           "rows": {
@@ -14054,6 +14096,58 @@
             "title": "Effective Date",
             "type": "string"
           },
+          "interest_free_balance_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Free Balance After"
+          },
+          "interest_free_balance_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Free Balance Before"
+          },
+          "interest_free_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "member_to_company",
+                  "company_to_member"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Free Direction"
+          },
+          "interest_free_member_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lender",
+                  "yarden"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Free Member Role"
+          },
           "preview_fingerprint": {
             "title": "Preview Fingerprint",
             "type": "string"
@@ -14094,7 +14188,11 @@
               "lender_additional_advance",
               "yarden_capital_contribution_reduction",
               "yarden_additional_withdrawal_increase",
-              "interest_payment_election"
+              "interest_payment_election",
+              "interest_free_loan_to_company",
+              "interest_free_repayment_by_company",
+              "interest_free_loan_to_member",
+              "interest_free_repayment_by_member"
             ],
             "title": "Event Type",
             "type": "string"
@@ -14113,6 +14211,21 @@
               }
             ],
             "title": "Interest Election Choice"
+          },
+          "interest_free_loan_member": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lender",
+                  "yarden"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Free Loan Member"
           },
           "note": {
             "anyOf": [
@@ -14265,6 +14378,21 @@
               }
             ],
             "title": "Interest Election Choice"
+          },
+          "interest_free_loan_member": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lender",
+                  "yarden"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Free Loan Member"
           },
           "live_preview": {
             "anyOf": [
@@ -14883,6 +15011,14 @@
           },
           "buckets": {
             "$ref": "#/components/schemas/MemberLoanBucketsRes"
+          },
+          "interest_free_balances": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemberLoanInterestFreeBalanceRes"
+            },
+            "title": "Interest Free Balances",
+            "type": "array"
           },
           "loan_effective_date": {
             "format": "date",
