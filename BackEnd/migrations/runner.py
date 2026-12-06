@@ -246,6 +246,11 @@ def _run_migrations_locked(engine):
     # The tables come from `create_all`; this only (re)installs the triggers.
     if "member_loan_events" in sa_inspect(engine).get_table_names():
         add_member_loan_append_only_triggers(engine)
+        # Whose interest-free loan an event is (tasks/todo/MemberLoanInterestFreeLoans.md). ADD COLUMN
+        # fires no row trigger, and the hash chain skips it while NULL, so existing rows still verify.
+        add_column_if_missing(
+            engine, sa_inspect(engine), "member_loan_events", "interest_free_loan_member_role", "VARCHAR(16)", None
+        )
 
     # An inspection may link to a My Deals deal too (tasks/todo/InspectionLinkToMyDeals.md).
     add_inspection_links_to_active_deals(engine, sa_inspect(engine))

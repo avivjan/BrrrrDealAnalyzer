@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -11,11 +11,19 @@ from BL.memberLoan.common.member_loan_engine import (
     INTEREST_PAYMENT_ELECTION,
     REVERSAL,
     build_member_loan_monthly_statement_figures,
+    first_day_of_next_month,
+)
+from BL.memberLoan.common.member_loan_interest_free_balances import (
+    INTEREST_FREE_EVENT_TYPES,
+    interest_free_balances_as_of,
+    non_zero_balances,
 )
 from BL.memberLoan.common.member_loan_ledger_service import (
     DECISION_APPROVED,
     MemberLoanLedgerSnapshot,
+    interest_free_parties,
     member_loan_terms,
+    plain_event_name_of,
     statement_month_affected_by,
 )
 from BL.memberLoan.common.member_loan_settings import LOAN_TIME_ZONE
@@ -23,6 +31,8 @@ from BL.memberLoan.common.member_loan_statement_document import (
     MemberLoanEventDescription,
     MemberLoanStatementDocument,
     build_member_loan_statement_document,
+    format_money,
+    format_short_date,
 )
 from DAL.data_models.memberLoan.models import MemberLoanEvent
 
@@ -46,6 +56,30 @@ def _description(snapshot: MemberLoanLedgerSnapshot, event: MemberLoanEvent, mem
         reversal_reason=event.reversal_reason,
         reversed_event_description=_description(snapshot, target, members) if target is not None else None,
     )
+
+
+def interest_free_loan_lines_for_month(snapshot: MemberLoanLedgerSnapshot, members: MemberLoanMembers, month: date) -> list[str]:
+    """The statement's interest-free section: the month's changes, then every balance still owed at its end.
+    Empty when there is neither, so the section is left out."""
+
+    month_end = first_day_of_next_month(month) - timedelta(days=1)
+    lines = []
+    for event in snapshot.events:
+        if event.event_type in INTEREST_FREE_EVENT_TYPES and snapshot.is_in_effect(event) and month <= event.effective_date <= month_end:
+            description = _description(snapshot, event, members)
+            lines.append(
+                f"{format_short_date(event.effective_date)} – {plain_event_name_of(event, members)}: "
+                f"{format_money(Decimal(event.amount))} (proposed by {description.proposed_by_display_name} on "
+                f"{format_short_date(description.proposed_on)}, approved by {description.approved_by_display_name} on "
+                f"{format_short_date(description.approved_on)}). No interest."
+            )
+    balances = non_zero_balances(interest_free_balances_as_of(snapshot.effective_interest_free_events(), month_end))
+    for member_role, direction, balance in balances:
+        lender_party, borrower_party = interest_free_parties(member_role, direction, members, legal=False)
+        lines.append(f"On {format_short_date(month_end)}: {format_money(balance)} owed by {borrower_party} to {lender_party}, interest-free.")
+    if lines:
+        lines.append("These loans are separate from the loan above: they do not change its principal, interest or Amount Owed.")
+    return lines
 
 
 def count_proposals_waiting_for_month(snapshot: MemberLoanLedgerSnapshot, month: date) -> int:
@@ -98,4 +132,5 @@ def build_member_loan_statement_for_month(
         reversals_approved_in_month=reversals,
         proposals_left_out_count=count_proposals_waiting_for_month(snapshot, month),
         ledger_fingerprint=snapshot.ledger_fingerprint(),
+        interest_free_loan_lines=interest_free_loan_lines_for_month(snapshot, members, month),
     )

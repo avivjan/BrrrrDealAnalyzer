@@ -531,15 +531,29 @@ class MemberLoanEventPreview:
     allocation: Optional[MemberLoanBucketAllocation]
     preview_fingerprint: str
     candidate_description: dict = field(default_factory=dict)
+    # Set only for an interest-free change (member_loan_interest_free_balances.py): the one balance it
+    # moves. Its 1% buckets before and after are then the same, since it never touches the 1% loan.
+    interest_free_member_role: Optional[str] = None
+    interest_free_direction: Optional[str] = None
+    interest_free_balance_before: Optional[Decimal] = None
+    interest_free_balance_after: Optional[Decimal] = None
 
     def as_plain_dict(self) -> dict:
-        return {
+        plain = {
             "effective_date": self.effective_date.isoformat(),
             "buckets_before": self.buckets_before.as_plain_dict(),
             "buckets_after": self.buckets_after.as_plain_dict(),
             "allocation": None if self.allocation is None else self.allocation.as_plain_dict(),
             "preview_fingerprint": self.preview_fingerprint,
         }
+        if self.interest_free_direction is not None:
+            plain.update({
+                "interest_free_member_role": self.interest_free_member_role,
+                "interest_free_direction": self.interest_free_direction,
+                "interest_free_balance_before": f"{self.interest_free_balance_before:.2f}",
+                "interest_free_balance_after": f"{self.interest_free_balance_after:.2f}",
+            })
+        return plain
 
 
 def _preview_fingerprint(candidate_description: dict, before: MemberLoanBuckets, after: MemberLoanBuckets) -> str:

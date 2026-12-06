@@ -33,6 +33,18 @@ from BL.memberLoan.common.member_loan_engine import (
     YARDEN_CAPITAL_CONTRIBUTION_REDUCTION,
     first_day_of_previous_month,
 )
+from BL.memberLoan.common.member_loan_interest_free_balances import (
+    DIRECTION_BY_EVENT_TYPE,
+    DIRECTION_MEMBER_TO_COMPANY,
+    INTEREST_FREE_EVENT_TYPES,
+    INTEREST_FREE_LOAN_TO_MEMBER,
+    INTEREST_FREE_REPAYMENT_EVENT_TYPES,
+)
+from BL.memberLoan.common.member_loan_ledger_service import (
+    INTEREST_FREE_PLAIN_NAME_TEMPLATES,
+    interest_free_member_name,
+    interest_free_parties,
+)
 from BL.memberLoan.common.member_loan_statement_document import (
     BUCKET_PLAIN_LABELS,
     YARDEN_INCREASE_WARNING,
@@ -75,7 +87,13 @@ def parties_lines(members: MemberLoanMembers) -> list[str]:
     ]
 
 
-def plain_change_name_with_legal_names(event_type: str, members: MemberLoanMembers) -> str:
+def plain_change_name_with_legal_names(
+    event_type: str, members: MemberLoanMembers, interest_free_member_role: Optional[str] = None
+) -> str:
+    if event_type in INTEREST_FREE_EVENT_TYPES:
+        return INTEREST_FREE_PLAIN_NAME_TEMPLATES[event_type].format(
+            member=interest_free_member_name(interest_free_member_role, members, legal=True)
+        )
     return {
         LENDER_WITHDRAWAL: f"Withdrawal by {members.lender.legal_name}",
         LENDER_ADDITIONAL_ADVANCE: f"Additional loan by {members.lender.legal_name}",
@@ -146,7 +164,7 @@ def _contract_basis_lines(change: dict, members: MemberLoanMembers) -> list[str]
 
 
 def _change_rows(change: dict, members: MemberLoanMembers) -> list[list[str]]:
-    rows = [["Change", plain_change_name_with_legal_names(change["event_type"], members)]]
+    rows = [["Change", plain_change_name_with_legal_names(change["event_type"], members, change.get("interest_free_loan_member"))]]
     if change.get("amount") is not None:
         rows.append(["Amount", format_money(Decimal(change["amount"]))])
     effective = date.fromisoformat(change["effective_date"])
@@ -172,11 +190,20 @@ def _change_rows(change: dict, members: MemberLoanMembers) -> list[list[str]]:
 
 
 def _figures_rows(preview: dict, members: MemberLoanMembers) -> list[list[str]]:
+    if preview.get("interest_free_direction"):  # an interest-free change moves only its own balance
+        lender_party, borrower_party = interest_free_parties(preview["interest_free_member_role"], preview["interest_free_direction"], members)
+        return [[
+            f"Interest-free loan balance ({lender_party} to {borrower_party})",
+            format_money(Decimal(preview["interest_free_balance_before"])),
+            format_money(Decimal(preview["interest_free_balance_after"])),
+        ]]
     rows = []
     before, after = preview["buckets_before"], preview["buckets_after"]
     for key in FIGURES_SHOWN_IN_A_CHANGE_RECORD:
-        if key in ("interest_payable", "lender_capital_credited") and before[key] == after[key] == "0.00":
+        if key == "interest_payable" and before[key] == after[key] == "0.00":
             continue
+        if key == "lender_capital_credited" and before[key] == after[key]:
+            continue  # only a §7 or §7A record changes it; elsewhere a running total would read as a new event
         label = BUCKET_PLAIN_LABELS[key].format(lender=members.lender.legal_name)
         rows.append([label, format_money(Decimal(before[key])), format_money(Decimal(after[key]))])
     return rows
@@ -226,6 +253,135 @@ def counterparty_statement_text(change: dict, counterparty: MemberLoanMember, me
     )
 
 
+# -- interest-free loans (tasks/todo/MemberLoanInterestFreeLoans.md, I4 and I5) -----------
+
+SIGNER_ROLE_INTEREST_FREE_LOAN_PARTY = "interest_free_loan_party"
+SIGNER_ROLE_MEMBER_FOR_COMPANY = "member_for_company"
+INTEREST_FREE_REPAYMENT_DEMAND_DAYS = 30
+
+
+def _interest_free_member(member_role: str, members: MemberLoanMembers) -> MemberLoanMember:
+    return members.lender if member_role == "lender" else members.yarden
+
+
+def _interest_free_signer(member: MemberLoanMember, change: dict, members: MemberLoanMembers) -> tuple[str, str]:
+    """(role, role label): the member whose loan it is signs personally; the other signs for the company."""
+    if member.username == _interest_free_member(change["interest_free_loan_member"], members).username:
+        is_lender = DIRECTION_BY_EVENT_TYPE[change["event_type"]] == DIRECTION_MEMBER_TO_COMPANY
+        return SIGNER_ROLE_INTEREST_FREE_LOAN_PARTY, ("Lender, personally" if is_lender else "Borrower, personally")
+    return SIGNER_ROLE_MEMBER_FOR_COMPANY, f"Member, for {BORROWER_LEGAL_NAME}"
+
+
+def _interest_free_terms_lines(change: dict, members: MemberLoanMembers, lender_party: str, borrower_party: str) -> list[str]:
+    separate = (
+        "This loan is separate from the Loan Agreement of October 6, 2026 (as amended): it does not change that loan's "
+        "Original Principal, interest or Amount Owed."
+    )
+    signatures = "Signed electronically by both Members under Amendment No. 1, Section 1."
+    if change["event_type"] in INTEREST_FREE_REPAYMENT_EVENT_TYPES:
+        return [
+            f"This record is a repayment of the interest-free loan from {lender_party} to {borrower_party}. It reduces that "
+            "loan's balance, as shown below. No interest is due on it.",
+            separate,
+            signatures,
+        ]
+    lines = [
+        "Interest: none. This loan is interest-free (0%) for as long as any of it is owed.",
+        "Repayment: the borrower may repay all or part of it at any time, without penalty. The lender may demand repayment in "
+        f"writing (e-mail is sufficient); the borrower must then repay the amount demanded within "
+        f"{INTEREST_FREE_REPAYMENT_DEMAND_DAYS} days after the demand.",
+        "Each repayment is recorded in the Software as its own record, signed by both Members, and reduces this loan's balance.",
+        separate,
+        signatures,
+    ]
+    if change["event_type"] == INTEREST_FREE_LOAN_TO_MEMBER and change["interest_free_loan_member"] == "yarden":
+        lines.append(
+            f"Section 6.5 of the Agreement: {members.lender.legal_name}'s signature on this record is the Lender's written "
+            f"consent to this payment by the company to {members.yarden.legal_name}."
+        )
+    return lines
+
+
+def _build_interest_free_change_content(
+    *, change: dict, preview: dict, record_number: int, proposer: MemberLoanMember, members: MemberLoanMembers, prepared_on: date
+) -> dict:
+    counterparty = members.other_than(proposer)
+    direction = DIRECTION_BY_EVENT_TYPE[change["event_type"]]
+    lender_party, borrower_party = interest_free_parties(change["interest_free_loan_member"], direction, members)
+    is_repayment = change["event_type"] in INTEREST_FREE_REPAYMENT_EVENT_TYPES
+    amount = format_money(Decimal(change["amount"]))
+    effective = date.fromisoformat(change["effective_date"])
+    name = plain_change_name_with_legal_names(change["event_type"], members, change["interest_free_loan_member"])
+
+    def statement(member: MemberLoanMember, signs_as: str) -> str:
+        role_label = _interest_free_signer(member, change, members)[1]
+        if signs_as == "proposer":
+            what = "this repayment" if is_repayment else "this interest-free loan"
+            return (
+                f"I, {member.legal_name}, propose {what} and sign this Change Record as {role_label}. "
+                "I confirm that the facts stated in it are true."
+            )
+        if is_repayment:
+            return (
+                f"I, {member.legal_name}, signing as {role_label}, confirm that {amount} of the interest-free loan from "
+                f"{lender_party} to {borrower_party} was repaid on {format_long_date(effective)}."
+            )
+        return (
+            f"I, {member.legal_name}, agree to this interest-free loan of {amount} from {lender_party} to {borrower_party} on "
+            f"the terms above, and sign as {role_label}. This Change Record is the written loan agreement."
+        )
+
+    signers = []
+    for member, signs_as in ((proposer, "proposer"), (counterparty, "counterparty")):
+        role, role_label = _interest_free_signer(member, change, members)
+        signers.append({
+            "username": member.username,
+            "legal_name": member.legal_name,
+            "role": role,
+            "role_label": role_label,
+            "signs_as": signs_as,
+            "statement_text": statement(member, signs_as),
+        })
+    change_rows = [["Change", name], ["Amount", amount], ["Date", format_long_date(effective)],
+                   ["Lender", lender_party], ["Borrower", borrower_party], ["Interest", "None (0%)"]]
+    if change.get("payment_reference"):
+        change_rows.append(["Payment reference", change["payment_reference"]])
+    if change.get("note"):
+        change_rows.append(["Note", change["note"]])
+    other_member = members.other_than(_interest_free_member(change["interest_free_loan_member"], members))
+    return {
+        "document_kind": DOCUMENT_KIND_LOAN_CHANGE,
+        "title": f"Loan Change Record No. {record_number} – {name}",
+        "record_number": record_number,
+        "prepared_on": prepared_on.isoformat(),
+        "agreement_reference": (
+            f"This Change Record records a repayment of the interest-free loan from {lender_party} to {borrower_party}."
+            if is_repayment else
+            f"This Change Record is a written interest-free loan agreement between {lender_party} (lender) and "
+            f"{borrower_party} (borrower)."
+        ),
+        "parties_lines": [
+            f"Lender: {lender_party}",
+            f"Borrower: {borrower_party}",
+            f"{BORROWER_LEGAL_NAME} signs through {other_member.legal_name}, its other Member.",
+        ],
+        "change": change,
+        "change_rows": change_rows,
+        "contract_basis_lines": _interest_free_terms_lines(change, members, lender_party, borrower_party),
+        "figures_effective_date": preview["effective_date"],
+        "figures_rows": _figures_rows(preview, members),
+        "allocation_lines": [],
+        "effect_lines": [
+            "Nothing changes until both Members have signed it. It then takes effect on the date shown above.",
+            "If other changes alter this balance before the second signature, this record can no longer be signed and it "
+            "must be proposed again.",
+        ],
+        "warnings": [],
+        "preview_fingerprint": preview["preview_fingerprint"],
+        "signers": signers,
+    }
+
+
 def build_loan_change_document_content(
     *,
     change: dict,
@@ -237,6 +393,10 @@ def build_loan_change_document_content(
 ) -> dict:
     """`change` holds the proposal's fields as plain text (amounts "1000.00", dates ISO)."""
 
+    if change["event_type"] in INTEREST_FREE_EVENT_TYPES:
+        return _build_interest_free_change_content(
+            change=change, preview=preview, record_number=record_number, proposer=proposer, members=members, prepared_on=prepared_on
+        )
     counterparty = members.other_than(proposer)
     warnings = []
     if change["event_type"] == YARDEN_ADDITIONAL_WITHDRAWAL_INCREASE or change.get("reversed_event_type") == YARDEN_ADDITIONAL_WITHDRAWAL_INCREASE:

@@ -51,6 +51,11 @@ EVENT_TYPE_PLAIN_NAMES = {
     YARDEN_ADDITIONAL_WITHDRAWAL_INCREASE: "Additional withdrawal by {yarden}",
     "interest_payment_election": "Interest choice",
     "reversal": "Reversal",
+    # Interest-free loans name their member through `plain_event_name_of` (member_loan_ledger_service.py).
+    "interest_free_loan_to_company": "Interest-free loan to the company",
+    "interest_free_repayment_by_company": "Interest-free loan repaid by the company",
+    "interest_free_loan_to_member": "Interest-free loan from the company",
+    "interest_free_repayment_by_member": "Interest-free loan repaid to the company",
 }
 
 BUCKET_PLAIN_LABELS = {
@@ -123,6 +128,8 @@ class MemberLoanStatementDocument:
     ledger_fingerprint: str
     closing_buckets: dict = field(default_factory=dict)
     includes_yarden_additional_withdrawal: bool = False
+    # Only in a month with an interest-free change or balance (tasks/todo/MemberLoanInterestFreeLoans.md, I6).
+    interest_free_loan_lines: tuple[str, ...] = ()
 
     def as_plain_dict(self) -> dict:
         return {
@@ -142,6 +149,7 @@ class MemberLoanStatementDocument:
             "ledger_fingerprint": self.ledger_fingerprint,
             "closing_buckets": self.closing_buckets,
             "includes_yarden_additional_withdrawal": self.includes_yarden_additional_withdrawal,
+            "interest_free_loan_lines": list(self.interest_free_loan_lines),
         }
 
 
@@ -274,6 +282,7 @@ def build_member_loan_statement_document(
     reversals_approved_in_month: Sequence[MemberLoanEventDescription] = (),
     proposals_left_out_count: int = 0,
     ledger_fingerprint: str = "",
+    interest_free_loan_lines: Sequence[str] = (),
 ) -> MemberLoanStatementDocument:
     lender, yarden = lender_display_name, yarden_display_name
     month_label = format_month_label(figures.statement_month_start)
@@ -355,10 +364,11 @@ def build_member_loan_statement_document(
     debt_lines.append(f"+ {format_money(closing_row.interest_added_to_debt)} interest added to the debt on {statement_day}")
     debt_lines.append(f"= {format_money(closing.total_balance)} Total Balance on {statement_day}")
 
+    # The running total of the Lender's capital account is not printed here: a §7 or §7A event
+    # already says what it does to that account in its own month (tasks/todo/MemberLoanInterestFreeLoans.md, F2).
     amount_owed_lines = (
         f"Amount Owed on {statement_day} = Total Balance {format_money(closing.total_balance)} "
         f"+ interest payable in cash {format_money(closing.interest_payable)} = {format_money(closing.amount_owed)}",
-        f"Credited to {lender}'s capital account so far: {format_money(closing.lender_capital_credited)}",
     )
 
     includes_increase = any(r.row_kind == YARDEN_ADDITIONAL_WITHDRAWAL_INCREASE for r in figures.event_rows_in_month)
@@ -390,6 +400,7 @@ def build_member_loan_statement_document(
         ledger_fingerprint=ledger_fingerprint,
         closing_buckets=closing_plain,
         includes_yarden_additional_withdrawal=includes_increase,
+        interest_free_loan_lines=tuple(interest_free_loan_lines),
     )
     assert_printed_equations_add_up(document.interest_period_lines, document.interest_total_lines, document.debt_equation_lines, document.amount_owed_lines)
     return document

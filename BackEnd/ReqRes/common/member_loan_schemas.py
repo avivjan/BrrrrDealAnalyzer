@@ -21,6 +21,10 @@ ProposableEventType = Literal[
     "yarden_capital_contribution_reduction",
     "yarden_additional_withdrawal_increase",
     "interest_payment_election",
+    "interest_free_loan_to_company",
+    "interest_free_repayment_by_company",
+    "interest_free_loan_to_member",
+    "interest_free_repayment_by_member",
 ]
 ProposalState = Literal["pending", "approved", "rejected", "cancelled", "expired"]
 
@@ -34,6 +38,8 @@ class MemberLoanProposalCreateReq(_Strict):
     effective_date: date
     amount: Optional[str] = Field(default=None, pattern=MONEY_TEXT_PATTERN)
     interest_election_choice: Optional[Literal["reinvest", "cash"]] = None
+    # Only for an interest-free loan: whose it is (the member who lends to, or borrows from, the company).
+    interest_free_loan_member: Optional[Literal["lender", "yarden"]] = None
     written_agreement_date: Optional[date] = None
     written_agreement_description: Optional[str] = Field(default=None, max_length=500)
     payment_reference: Optional[str] = Field(default=None, max_length=200)
@@ -72,6 +78,11 @@ class MemberLoanPreviewRes(BaseModel):
     buckets_after: MemberLoanBucketsRes
     allocation: Optional[MemberLoanAllocationRes] = None
     preview_fingerprint: str
+    # Set only for an interest-free change: the one balance it moves (the 1% buckets stay unchanged).
+    interest_free_member_role: Optional[Literal["lender", "yarden"]] = None
+    interest_free_direction: Optional[Literal["member_to_company", "company_to_member"]] = None
+    interest_free_balance_before: Optional[str] = None
+    interest_free_balance_after: Optional[str] = None
 
 
 class MemberLoanAccessRes(BaseModel):
@@ -92,6 +103,17 @@ class MemberLoanSummaryRes(BaseModel):
     original_principal_at_start: str
     proposals_waiting_for_you: int
     proposals_waiting_for_other_member: int
+    interest_free_balances: list["MemberLoanInterestFreeBalanceRes"] = []
+
+
+class MemberLoanInterestFreeBalanceRes(BaseModel):
+    """One interest-free loan still owed, on the summary's date. Balances of zero are left out."""
+
+    member_role: Literal["lender", "yarden"]
+    member_display_name: str
+    direction: Literal["member_to_company", "company_to_member"]
+    balance: str
+    plain_description: str
 
 
 class MemberLoanProposalRes(BaseModel):
@@ -102,6 +124,7 @@ class MemberLoanProposalRes(BaseModel):
     effective_date: date
     amount: Optional[str] = None
     interest_election_choice: Optional[str] = None
+    interest_free_loan_member: Optional[Literal["lender", "yarden"]] = None
     written_agreement_date: Optional[date] = None
     written_agreement_description: Optional[str] = None
     payment_reference: Optional[str] = None

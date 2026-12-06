@@ -214,6 +214,7 @@ def _change_fields(request: MemberLoanProposalCreateReq) -> dict:
         "effective_date": request.effective_date.isoformat(),
         "amount": None if request.amount is None else f"{Decimal(request.amount):.2f}",
         "interest_election_choice": request.interest_election_choice,
+        "interest_free_loan_member": request.interest_free_loan_member,
         "written_agreement_date": request.written_agreement_date.isoformat() if request.written_agreement_date else None,
         "written_agreement_description": " ".join((request.written_agreement_description or "").split()) or None,
         "payment_reference": " ".join((request.payment_reference or "").split()) or None,
@@ -257,6 +258,7 @@ def start_reversal_proposal_signing(
         "effective_date": target.effective_date.isoformat(),
         "reverses_event_id": str(target.id),
         "reversed_event_type": target.event_type,
+        "interest_free_loan_member": target.interest_free_loan_member_role,
         "reversed_record_number": target.proposal_sequence,
         "reversed_change_summary": _reversed_change_summary(target, caller.members),
         "reversal_reason": cleaned_reason,
@@ -287,7 +289,8 @@ def start_reversal_proposal_signing(
 
 def _reversed_change_summary(target: MemberLoanEvent, members: MemberLoanMembers) -> str:
     amount = f" of {format_money(Decimal(target.amount))}" if target.amount is not None else ""
-    return f"{plain_change_name_with_legal_names(target.event_type, members)}{amount} on {format_long_date(target.effective_date)}"
+    name = plain_change_name_with_legal_names(target.event_type, members, target.interest_free_loan_member_role)
+    return f"{name}{amount} on {format_long_date(target.effective_date)}"
 
 
 def _refuse_unless_loan_change_can_be_countersigned(

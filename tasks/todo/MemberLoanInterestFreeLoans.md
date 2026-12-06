@@ -41,19 +41,19 @@ So a past event looks like a separate, recurring "withdrawal of Aviv's". The own
 
 ## Todo (agent wall-clock)
 
-- [ ] **1** (25 min): The capital-account line, F1–F4: statement, Today, Change Record rows. Tests.
-- [ ] **2** (40 min): `member_loan_interest_free_balances.py`:
+- [x] **1** (25 min): The capital-account line, F1–F4: statement, Today, Change Record rows. Tests.
+- [x] **2** (40 min): `member_loan_interest_free_balances.py`:
   - balances as of a date, per member and direction;
   - a repayment's validation;
   - the preview before and after;
   - the reversal preview.
-- [ ] **3** (40 min): Wire into the ledger service:
+- [x] **3** (40 min): Wire into the ledger service:
   - the new types and the member field (schema, column migration step);
   - `effective_engine_events` filters to the interest engine's types;
   - the preview and fingerprint for interest-free events;
   - reversal, month lock, expiry.
-- [ ] **4** (35 min): The Loan Change Record content for the 4 types: parties, terms (I5), signer roles and statements (I4), the balance before and after.
-- [ ] **5** (30 min): The statement section (I6), the Today card, the summary and API response (`interest_free_balances`).
+- [x] **4** (35 min): The Loan Change Record content for the 4 types: parties, terms (I5), signer roles and statements (I4), the balance before and after.
+- [x] **5** (30 min): The statement section (I6), the Today card, the summary and API response (`interest_free_balances`).
 - [ ] **6** (45 min): Frontend:
   - the propose form's 4 types with a member picker and plain help text;
   - the proposal card wording;
