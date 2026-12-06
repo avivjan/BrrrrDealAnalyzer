@@ -54,7 +54,7 @@ So a past event looks like a separate, recurring "withdrawal of Aviv's". The own
   - reversal, month lock, expiry.
 - [x] **4** (35 min): The Loan Change Record content for the 4 types: parties, terms (I5), signer roles and statements (I4), the balance before and after.
 - [x] **5** (30 min): The statement section (I6), the Today card, the summary and API response (`interest_free_balances`).
-- [ ] **6** (45 min): Frontend:
+- [x] **6** (45 min): Frontend:
   - the propose form's 4 types with a member picker and plain help text;
   - the proposal card wording;
   - the Today card;

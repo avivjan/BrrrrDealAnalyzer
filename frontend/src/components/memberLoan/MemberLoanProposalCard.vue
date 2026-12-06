@@ -98,7 +98,11 @@ function submitReversal() {
       <p class="mb-1 text-xs uppercase tracking-wide text-fg-muted">
         {{ proposal.state === "pending" ? `If approved, on ${formatLoanDate(preview.effective_date)}` : `On ${formatLoanDate(preview.effective_date)}` }}
       </p>
-      <MemberLoanBucketsTable :before="preview.buckets_before" :after="preview.buckets_after" />
+      <p v-if="preview.interest_free_direction" class="text-sm font-semibold tabular-nums text-fg" data-testid="member-loan.proposal-interest-free">
+        Interest-free loan balance: {{ formatLoanMoney(preview.interest_free_balance_before) }} → {{ formatLoanMoney(preview.interest_free_balance_after) }}
+        <span class="block text-xs font-normal text-fg-muted">No interest, and separate from the 1% loan.</span>
+      </p>
+      <MemberLoanBucketsTable v-else :before="preview.buckets_before" :after="preview.buckets_after" />
     </div>
 
     <div v-if="proposal.caller_may_sign_or_reject" class="flex flex-col gap-2">

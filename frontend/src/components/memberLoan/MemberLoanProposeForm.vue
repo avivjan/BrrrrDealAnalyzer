@@ -4,11 +4,14 @@
  * after preview (nothing is saved); step 2 opens its Loan Change Record to sign,
  * and the other member must sign it too before anything changes. The default date is today on this
  * device; a change may fall on any day (D15) but not in the future.
+ *
+ * The four interest-free types also ask whose loan it is (Aviv's or Yarden's). Each is its own
+ * balance with no interest, separate from the 1% loan (tasks/todo/MemberLoanInterestFreeLoans.md).
  */
 import { computed, reactive, ref, watch } from "vue";
 
 import { memberLoanApi } from "../../api/memberLoan";
-import type { MemberLoanEventType, MemberLoanPreview, MemberLoanProposalCreate } from "../../types/memberLoan";
+import type { MemberLoanEventType, MemberLoanMemberRole, MemberLoanPreview, MemberLoanProposalCreate } from "../../types/memberLoan";
 import { deviceToday, formatLoanMoney, memberLoanErrorMessage } from "../../utils/memberLoanText";
 import LoanAmountInput from "./LoanAmountInput.vue";
 import MemberLoanBucketsTable from "./MemberLoanBucketsTable.vue";
@@ -43,12 +46,37 @@ const EVENT_TYPE_CHOICES = computed<{ value: MemberLoanEventType; label: string;
     help: "On the 1st, the month's interest is either added to the debt (the default) or paid in cash.",
   },
 ]);
+const INTEREST_FREE_HELP =
+  "Interest-free (0%), and separate from the 1% loan: it never changes the Amount Owed. The signed record is the loan agreement. ";
+const INTEREST_FREE_CHOICES = computed<{ value: MemberLoanEventType; label: string; help: string }[]>(() => [
+  {
+    value: "interest_free_loan_to_company",
+    label: "A member lends the company money",
+    help: INTEREST_FREE_HELP + "The company may repay it at any time, and within 30 days if the member asks in writing.",
+  },
+  {
+    value: "interest_free_repayment_by_company",
+    label: "The company repays a member's loan",
+    help: INTEREST_FREE_HELP + "It reduces what the company still owes that member, never below zero.",
+  },
+  {
+    value: "interest_free_loan_to_member",
+    label: "The company lends a member money",
+    help: INTEREST_FREE_HELP + "The member may repay it at any time, and within 30 days if the company asks in writing.",
+  },
+  {
+    value: "interest_free_repayment_by_member",
+    label: "A member repays the company's loan",
+    help: INTEREST_FREE_HELP + "It reduces what that member still owes the company, never below zero.",
+  },
+]);
 
 const form = reactive({
   event_type: "lender_withdrawal" as MemberLoanEventType,
   effective_date: deviceToday(),
   amount: null as string | null,
   interest_election_choice: "cash" as "reinvest" | "cash",
+  interest_free_loan_member: "lender" as MemberLoanMemberRole,
   written_agreement_date: "",
   written_agreement_description: "",
   payment_reference: "",
@@ -59,10 +87,13 @@ const previewError = ref<string | null>(null);
 const checking = ref(false);
 
 const needsAmount = computed(() => form.event_type !== "interest_payment_election");
+const isInterestFree = computed(() => form.event_type.startsWith("interest_free_"));
 const needsWrittenAgreement = computed(
   () => form.event_type === "lender_additional_advance" || form.event_type === "yarden_additional_withdrawal_increase",
 );
-const helpText = computed(() => EVENT_TYPE_CHOICES.value.find((c) => c.value === form.event_type)?.help ?? "");
+const helpText = computed(
+  () => [...EVENT_TYPE_CHOICES.value, ...INTEREST_FREE_CHOICES.value].find((c) => c.value === form.event_type)?.help ?? "",
+);
 const latestAllowedDate = computed(() => {
   const [year, month, day] = deviceToday().split("-").map((p) => Number.parseInt(p, 10));
   const tomorrow = new Date(Date.UTC(year!, month! - 1, day! + 1));
@@ -86,6 +117,7 @@ function body(): MemberLoanProposalCreate {
     effective_date: form.effective_date,
     amount: needsAmount.value ? form.amount : null,
     interest_election_choice: form.event_type === "interest_payment_election" ? form.interest_election_choice : null,
+    interest_free_loan_member: isInterestFree.value ? form.interest_free_loan_member : null,
     written_agreement_date: needsWrittenAgreement.value ? form.written_agreement_date : null,
     written_agreement_description: needsWrittenAgreement.value ? form.written_agreement_description.trim() : null,
     payment_reference: form.payment_reference.trim() || null,
@@ -123,7 +155,29 @@ function send() {
         <input v-model="form.event_type" type="radio" name="member-loan-event-type" :value="choice.value" :data-testid="`member-loan.type-${choice.value}`" />
         {{ choice.label }}
       </label>
+      <p class="mt-2 text-xs font-medium uppercase tracking-wide text-fg-muted">Interest-free loans (0%, separate from this loan)</p>
+      <label
+        v-for="choice in INTEREST_FREE_CHOICES"
+        :key="choice.value"
+        class="flex cursor-pointer items-center gap-2 rounded-ctl border border-line px-3 py-2 text-sm text-fg"
+        :class="form.event_type === choice.value && 'border-primary bg-primary/5'"
+      >
+        <input v-model="form.event_type" type="radio" name="member-loan-event-type" :value="choice.value" :data-testid="`member-loan.type-${choice.value}`" />
+        {{ choice.label }}
+      </label>
       <p class="text-xs text-fg-muted" data-testid="member-loan.type-help">{{ helpText }}</p>
+    </fieldset>
+
+    <fieldset v-if="isInterestFree" class="flex flex-col gap-1" data-testid="member-loan.interest-free-member">
+      <legend class="mb-1 text-sm font-medium text-fg">Whose loan?</legend>
+      <div class="flex flex-wrap gap-3">
+        <label class="flex items-center gap-2 text-sm text-fg">
+          <input v-model="form.interest_free_loan_member" type="radio" value="lender" data-testid="member-loan.interest-free-member-lender" /> {{ lenderName }}
+        </label>
+        <label class="flex items-center gap-2 text-sm text-fg">
+          <input v-model="form.interest_free_loan_member" type="radio" value="yarden" data-testid="member-loan.interest-free-member-yarden" /> {{ yardenName }}
+        </label>
+      </div>
     </fieldset>
 
     <div class="grid gap-4 sm:grid-cols-2">
@@ -176,9 +230,12 @@ function send() {
 
     <div v-if="preview" class="flex flex-col gap-2 rounded-ctl border border-line bg-surface-muted p-3" data-testid="member-loan.preview">
       <p class="text-sm text-fg">
-        If {{ otherMemberName }} signs it too<template v-if="form.amount && needsAmount"> this {{ formatLoanMoney(form.amount) }} change</template>, the loan on that day becomes:
+        If {{ otherMemberName }} signs it too<template v-if="form.amount && needsAmount"> this {{ formatLoanMoney(form.amount) }} change</template>, on that day:
       </p>
-      <MemberLoanBucketsTable :before="preview.buckets_before" :after="preview.buckets_after" />
+      <p v-if="preview.interest_free_direction" class="text-sm font-semibold tabular-nums text-fg" data-testid="member-loan.preview-interest-free">
+        Interest-free loan balance: {{ formatLoanMoney(preview.interest_free_balance_before) }} → {{ formatLoanMoney(preview.interest_free_balance_after) }}
+      </p>
+      <MemberLoanBucketsTable v-else :before="preview.buckets_before" :after="preview.buckets_after" />
     </div>
 
     <div class="flex flex-wrap items-center gap-3">

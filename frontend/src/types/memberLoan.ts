@@ -11,7 +11,14 @@ export type MemberLoanEventType =
   | "lender_additional_advance"
   | "yarden_capital_contribution_reduction"
   | "yarden_additional_withdrawal_increase"
-  | "interest_payment_election";
+  | "interest_payment_election"
+  | "interest_free_loan_to_company"
+  | "interest_free_repayment_by_company"
+  | "interest_free_loan_to_member"
+  | "interest_free_repayment_by_member";
+
+/** Whose interest-free loan: the Lender (Aviv) or Yarden. */
+export type MemberLoanMemberRole = "lender" | "yarden";
 
 export type MemberLoanProposalState = "pending" | "approved" | "rejected" | "cancelled" | "expired";
 
@@ -38,6 +45,19 @@ export interface MemberLoanPreview {
   buckets_after: MemberLoanBuckets;
   allocation: MemberLoanAllocation | null;
   preview_fingerprint: string;
+  /** Set only for an interest-free change: the one balance it moves (the 1% buckets stay the same). */
+  interest_free_member_role?: MemberLoanMemberRole | null;
+  interest_free_direction?: "member_to_company" | "company_to_member" | null;
+  interest_free_balance_before?: string | null;
+  interest_free_balance_after?: string | null;
+}
+
+export interface MemberLoanInterestFreeBalance {
+  member_role: MemberLoanMemberRole;
+  member_display_name: string;
+  direction: "member_to_company" | "company_to_member";
+  balance: string;
+  plain_description: string;
 }
 
 export interface MemberLoanAccess {
@@ -58,6 +78,7 @@ export interface MemberLoanSummary {
   original_principal_at_start: string;
   proposals_waiting_for_you: number;
   proposals_waiting_for_other_member: number;
+  interest_free_balances: MemberLoanInterestFreeBalance[];
 }
 
 export interface MemberLoanProposal {
@@ -68,6 +89,7 @@ export interface MemberLoanProposal {
   effective_date: string;
   amount: string | null;
   interest_election_choice: "reinvest" | "cash" | null;
+  interest_free_loan_member?: MemberLoanMemberRole | null;
   written_agreement_date: string | null;
   written_agreement_description: string | null;
   payment_reference: string | null;
@@ -97,6 +119,7 @@ export interface MemberLoanProposalCreate {
   effective_date: string;
   amount?: string | null;
   interest_election_choice?: "reinvest" | "cash" | null;
+  interest_free_loan_member?: MemberLoanMemberRole | null;
   written_agreement_date?: string | null;
   written_agreement_description?: string | null;
   payment_reference?: string | null;
@@ -132,6 +155,8 @@ export interface MemberLoanStatementDocument {
   binding_sentence: string;
   engine_version: string;
   ledger_fingerprint: string;
+  /** Only in a month with an interest-free change or balance. */
+  interest_free_loan_lines?: string[];
 }
 
 export interface MemberLoanStatement {

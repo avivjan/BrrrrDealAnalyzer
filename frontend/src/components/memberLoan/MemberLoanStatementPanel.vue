@@ -78,8 +78,15 @@ function submitObjection() {
       </ul>
     </section>
 
+    <section v-if="statement.document.interest_free_loan_lines?.length" aria-labelledby="statement-interest-free" data-testid="member-loan.statement-interest-free">
+      <h4 id="statement-interest-free" class="mb-2 text-sm font-semibold text-fg">6. Interest-free loans</h4>
+      <ul class="flex flex-col gap-1 text-sm text-fg">
+        <li v-for="line in statement.document.interest_free_loan_lines" :key="line">{{ line }}</li>
+      </ul>
+    </section>
+
     <section aria-labelledby="statement-notes">
-      <h4 id="statement-notes" class="mb-2 text-sm font-semibold text-fg">6. Notes</h4>
+      <h4 id="statement-notes" class="mb-2 text-sm font-semibold text-fg">{{ statement.document.interest_free_loan_lines?.length ? 7 : 6 }}. Notes</h4>
       <p
         v-for="warning in statement.document.warnings"
         :key="warning"
