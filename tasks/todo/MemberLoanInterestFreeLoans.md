@@ -59,9 +59,9 @@ So a past event looks like a separate, recurring "withdrawal of Aviv's". The own
   - the proposal card wording;
   - the Today card;
   - the statement panel section.
-- [ ] **7** (10 min): MCP stays excluded (the existing test); regression snapshot and `Golden update:` commit.
-- [ ] **8** (20 min): Security task.
-- [ ] **9** (15 min): README, Review section, push, PR.
+- [x] **7** (10 min): MCP stays excluded (the existing test); regression snapshot and `Golden update:` commit.
+- [x] **8** (20 min): Security task.
+- [x] **9** (15 min): README, Review section, push, PR.
 
 Total is about 4.5 hours.
 
@@ -122,3 +122,30 @@ On top of that:
    npm test && npm run build && npx playwright test e2e/checks/member-loan.spec.ts
    ```
 3. After deploy: the December statement (sent Jan 1) no longer prints the capital-account line. One real $1 interest-free loan cycle, then its reversal.
+
+## Review
+
+**Results.**
+
+| Check | Result |
+|---|---|
+| Backend `pytest` | Full suite passes, including `tests/test_member_loan_interest_free.py` (14 tests: balances, records, the app, statements, the capital-account line) |
+| `verify_regression.py verify` | Identical; OpenAPI and schema refreshed in a `Golden update:` commit (only `MemberLoan*` schemas and the new events column) |
+| Frontend `vitest` | 2,010 tests pass |
+| `npm run build` | Succeeds |
+| E2E `member-loan.spec.ts` | Passes on chromium and Mobile Chrome, now with a signed interest-free loan and its repayment |
+| bandit, pip-audit, npm audit | All clean |
+
+**Notes.**
+
+1. **The new column is in the hash chain only when set.** `member_loan_events.interest_free_loan_member_role` is listed in `COLUMNS_HASHED_ONLY_WHEN_SET`. A NULL value is left out of the row hash, so rows written before the column existed still verify. A value set later is hashed, so tampering is still detected.
+2. **An interest-free preview's fingerprint covers only its own balance.** Approving a change to the 1% loan never makes a pending interest-free record stale. There is a test for this.
+3. **The record stores the member's role, not the username.** It holds `lender` or `yarden`, so a changed username cannot point a loan at the wrong member.
+4. **Statements already sent stay as sent.** They are stored snapshots, so the capital-account line is gone only from statements sent from now on.
+5. **The ledger CSV keeps its capital-account column,** since it is the full data export.
+
+**Security notes.**
+- The member is a `Literal` in the request and is checked again in the business layer.
+- A repayment is checked against the balance under the write lock, and again on approval and on reversal.
+- The counterparty and company-signer rules come from the existing signing service.
+- Nothing new reaches the frontend beyond the balances and names the members already see.
