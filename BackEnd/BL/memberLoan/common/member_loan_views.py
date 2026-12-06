@@ -25,6 +25,7 @@ from BL.memberLoan.common.member_loan_ledger_service import (
     MemberLoanLedgerSnapshot,
     live_preview_for,
     plain_event_name,
+    plain_event_name_of,
     reversed_event_summary,
     statement_month_affected_by,
 )
@@ -62,6 +63,10 @@ def preview_res(preview: MemberLoanEventPreview | dict) -> MemberLoanPreviewRes:
         buckets_after=MemberLoanBucketsRes(**plain["buckets_after"]),
         allocation=MemberLoanAllocationRes(**allocation) if allocation else None,
         preview_fingerprint=plain["preview_fingerprint"],
+        interest_free_member_role=plain.get("interest_free_member_role"),
+        interest_free_direction=plain.get("interest_free_direction"),
+        interest_free_balance_before=plain.get("interest_free_balance_before"),
+        interest_free_balance_after=plain.get("interest_free_balance_after"),
     )
 
 
@@ -94,10 +99,11 @@ def proposal_res(snapshot: MemberLoanLedgerSnapshot, event: MemberLoanEvent, cal
         id=str(event.id),
         proposal_sequence=event.proposal_sequence,
         event_type=event.event_type,
-        plain_event_name=plain_event_name(event.event_type, members),
+        plain_event_name=plain_event_name_of(event, members),
         effective_date=event.effective_date,
         amount=None if event.amount is None else f"{Decimal(event.amount):.2f}",
         interest_election_choice=event.interest_election_choice,
+        interest_free_loan_member=event.interest_free_loan_member_role,
         written_agreement_date=event.written_agreement_date,
         written_agreement_description=event.written_agreement_description,
         payment_reference=event.payment_reference,

@@ -248,11 +248,26 @@ onMounted(async () => {
           <UiKpiCard label="Amount Owed" :value="formatLoanMoney(loan.summary.buckets.amount_owed)" icon="pi pi-wallet" data-testid="member-loan.amount-owed" />
           <UiCard padding="md">
             <h2 class="mb-2 text-sm font-semibold text-fg">How it is made up on {{ formatLoanDate(loan.summary.as_of_date) }}</h2>
-            <MemberLoanBucketsTable :after="loan.summary.buckets" show-capital-credited :lender-name="lenderName" />
+            <MemberLoanBucketsTable :after="loan.summary.buckets" :lender-name="lenderName" />
             <p class="mt-3 text-xs text-fg-muted">
               Started {{ formatLoanDate(loan.summary.loan_effective_date) }} with {{ formatLoanMoney(loan.summary.original_principal_at_start) }}. Due
               {{ formatLoanDate(loan.summary.maturity_date) }}; interest keeps running until it is repaid.
             </p>
+          </UiCard>
+          <UiCard v-if="loan.summary.interest_free_balances.length" padding="md" data-testid="member-loan.interest-free-balances">
+            <h2 class="mb-1 text-sm font-semibold text-fg">Interest-free loans</h2>
+            <p class="mb-2 text-xs text-fg-muted">No interest, and separate from the loan above: they never change its Amount Owed.</p>
+            <ul class="flex flex-col gap-1 text-sm">
+              <li
+                v-for="balance in loan.summary.interest_free_balances"
+                :key="`${balance.member_role}-${balance.direction}`"
+                class="flex flex-wrap justify-between gap-2"
+                data-testid="member-loan.interest-free-balance"
+              >
+                <span class="text-fg">{{ balance.plain_description }}</span>
+                <strong class="tabular-nums text-fg">{{ formatLoanMoney(balance.balance) }}</strong>
+              </li>
+            </ul>
           </UiCard>
         </template>
       </div>

@@ -137,6 +137,40 @@ test.describe('member loan', () => {
     await expect(aviv.getByTestId('member-loan.notice')).toContainText('The change is now part of the loan');
     expect(await amountOwed(aviv)).toBe(before);
 
+    // Yarden lends the company $25.00 interest-free: both sign, the Today card shows it, and the 1% loan does not move.
+    await yarden.goto('/member-loan?tab=propose');
+    await yarden.getByTestId('member-loan.type-interest_free_loan_to_company').check();
+    await yarden.getByTestId('member-loan.interest-free-member-yarden').check();
+    await yarden.getByTestId('member-loan.amount-input').fill('25');
+    await yarden.getByTestId('member-loan.check').click();
+    await expect(yarden.getByTestId('member-loan.preview-interest-free')).toContainText('→');
+    await yarden.getByTestId('member-loan.send').click();
+    await signThroughThePanel(yarden, 'Yarden Kelly');
+    await aviv.goto('/member-loan?tab=waiting');
+    await aviv.getByTestId('member-loan.proposal').filter({ hasText: 'Interest-free loan from Yarden to the company' }).first()
+      .getByTestId('member-loan.sign-open').click();
+    await expect(aviv.getByTestId('member-loan.signing-statement')).toContainText('agree to this interest-free loan of $25.00');
+    await signThroughThePanel(aviv, 'Aviv Jan');
+    expect(await amountOwed(aviv)).toBe(before);
+    await expect(aviv.getByTestId('member-loan.interest-free-balance').filter({ hasText: 'Owed by the company to Yarden' })).toBeVisible();
+    await expect(aviv.getByTestId('member-loan.buckets')).not.toContainText('capital account');
+
+    // The company repays it: Aviv proposes, Yarden signs, and the balance is gone.
+    await aviv.goto('/member-loan?tab=propose');
+    await aviv.getByTestId('member-loan.type-interest_free_repayment_by_company').check();
+    await aviv.getByTestId('member-loan.interest-free-member-yarden').check();
+    await aviv.getByTestId('member-loan.amount-input').fill('25');
+    await aviv.getByTestId('member-loan.check').click();
+    await expect(aviv.getByTestId('member-loan.preview-interest-free')).toContainText('$0.00');
+    await aviv.getByTestId('member-loan.send').click();
+    await signThroughThePanel(aviv, 'Aviv Jan');
+    await yarden.goto('/member-loan?tab=waiting');
+    await yarden.getByTestId('member-loan.proposal').filter({ hasText: 'Interest-free loan repaid by the company to Yarden' }).first()
+      .getByTestId('member-loan.sign-open').click();
+    await signThroughThePanel(yarden, 'Yarden Kelly');
+    await amountOwed(yarden);
+    await expect(yarden.getByTestId('member-loan.interest-free-balance').filter({ hasText: 'Owed by the company to Yarden' })).toHaveCount(0);
+
     // A Yarden withdrawal needs the written agreement before it can be checked.
     await yarden.goto('/member-loan?tab=propose');
     await yarden.getByTestId('member-loan.type-yarden_additional_withdrawal_increase').check();

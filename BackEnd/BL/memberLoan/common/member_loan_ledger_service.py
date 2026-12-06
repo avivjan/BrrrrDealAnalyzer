@@ -32,6 +32,7 @@ from BL.memberLoan.common.member_loan_access import MemberLoanCaller, MemberLoan
 from BL.memberLoan.common.member_loan_engine import (
     DEFAULT_MEMBER_LOAN_TERMS,
     EVENT_TYPES_THAT_CARRY_AN_AMOUNT,
+    EVENT_TYPES_THE_ENGINE_APPLIES,
     INTEREST_PAYMENT_ELECTION,
     LENDER_ADDITIONAL_ADVANCE,
     REVERSAL,
@@ -46,6 +47,19 @@ from BL.memberLoan.common.member_loan_engine import (
     preview_member_loan_reversal,
 )
 from BL.memberLoan.common.member_loan_hash_chain import GENESIS_HASH, compute_row_hash
+from BL.memberLoan.common.member_loan_interest_free_balances import (
+    DIRECTION_MEMBER_TO_COMPANY,
+    INTEREST_FREE_EVENT_TYPES,
+    INTEREST_FREE_LOAN_TO_COMPANY,
+    INTEREST_FREE_LOAN_TO_MEMBER,
+    INTEREST_FREE_REPAYMENT_BY_COMPANY,
+    INTEREST_FREE_REPAYMENT_BY_MEMBER,
+    InterestFreeLoanEvent,
+    InterestFreeLoanPreview,
+    interest_free_preview_fingerprint,
+    preview_interest_free_event,
+    preview_interest_free_reversal,
+)
 from BL.memberLoan.common import member_loan_settings
 from BL.memberLoan.common.member_loan_settings import PENDING_PROPOSAL_LIFETIME_DAYS
 from BL.memberLoan.common.member_loan_statement_document import EVENT_TYPE_PLAIN_NAMES, format_money, format_month_label, format_short_date
@@ -137,10 +151,18 @@ class MemberLoanLedgerSnapshot:
         )
 
     def effective_engine_events(self) -> list[EffectiveMemberLoanEvent]:
+        """The 1% loan's events. Interest-free events never reach the interest engine."""
         return [
             engine_event_for(event, self.decisions_by_event_id[event.id].decision_sequence)
             for event in self.events
-            if self.is_in_effect(event)
+            if self.is_in_effect(event) and event.event_type in EVENT_TYPES_THE_ENGINE_APPLIES
+        ]
+
+    def effective_interest_free_events(self) -> list[InterestFreeLoanEvent]:
+        return [
+            interest_free_event_for(event, self.decisions_by_event_id[event.id].decision_sequence)
+            for event in self.events
+            if self.is_in_effect(event) and event.event_type in INTEREST_FREE_EVENT_TYPES
         ]
 
     def pending_events(self) -> list[MemberLoanEvent]:
@@ -162,6 +184,44 @@ def engine_event_for(event: MemberLoanEvent, application_order: int) -> Effectiv
         amount=None if event.amount is None else Decimal(event.amount),
         interest_election_choice=event.interest_election_choice,
     )
+
+
+def interest_free_event_for(event: MemberLoanEvent, application_order: int) -> InterestFreeLoanEvent:
+    return InterestFreeLoanEvent(
+        event_id=str(event.id),
+        event_type=event.event_type,
+        member_role=event.interest_free_loan_member_role,
+        effective_date=event.effective_date,
+        amount=Decimal(event.amount),
+        application_order=application_order,
+    )
+
+
+def _interest_free_change_preview(
+    snapshot: MemberLoanLedgerSnapshot, effective_date: date, description: dict, interest_free: InterestFreeLoanPreview
+) -> MemberLoanEventPreview:
+    """An interest-free change as a preview: its own balance moves; the 1% loan's buckets are shown unchanged."""
+
+    buckets = calculate_member_loan_position(member_loan_terms(), snapshot.effective_engine_events(), effective_date).buckets
+    return MemberLoanEventPreview(
+        effective_date=effective_date,
+        buckets_before=buckets,
+        buckets_after=buckets,
+        allocation=None,
+        preview_fingerprint=interest_free_preview_fingerprint(description, interest_free),
+        candidate_description=description,
+        interest_free_member_role=interest_free.member_role,
+        interest_free_direction=interest_free.direction,
+        interest_free_balance_before=interest_free.balance_before,
+        interest_free_balance_after=interest_free.balance_after,
+    )
+
+
+def preview_interest_free_candidate(snapshot: MemberLoanLedgerSnapshot, candidate: InterestFreeLoanEvent) -> MemberLoanEventPreview:
+    """Raises `MemberLoanEventRejected` when a repayment would take a balance below zero."""
+
+    interest_free = preview_interest_free_event(snapshot.effective_interest_free_events(), candidate)
+    return _interest_free_change_preview(snapshot, candidate.effective_date, candidate.canonical_dict(), interest_free)
 
 
 def load_member_loan_ledger_snapshot(db: DbSession) -> MemberLoanLedgerSnapshot:
@@ -286,8 +346,20 @@ def live_preview_for(snapshot: MemberLoanLedgerSnapshot, event: MemberLoanEvent)
 
     effective_events = snapshot.effective_engine_events()
     if event.event_type == REVERSAL:
+        target = snapshot.events_by_id.get(event.reverses_event_id)
+        if target is not None and target.event_type in INTEREST_FREE_EVENT_TYPES:
+            return _interest_free_reversal_preview(snapshot, target)
         return preview_member_loan_reversal(member_loan_terms(), effective_events, str(event.reverses_event_id))
+    if event.event_type in INTEREST_FREE_EVENT_TYPES:
+        return preview_interest_free_candidate(snapshot, interest_free_event_for(event, 0))
     return preview_member_loan_event(member_loan_terms(), effective_events, engine_event_for(event, 0))
+
+
+def _interest_free_reversal_preview(snapshot: MemberLoanLedgerSnapshot, target: MemberLoanEvent) -> MemberLoanEventPreview:
+    effective = snapshot.effective_interest_free_events()
+    interest_free = preview_interest_free_reversal(effective, str(target.id))
+    reversed_event = next(e for e in effective if e.event_id == str(target.id))
+    return _interest_free_change_preview(snapshot, target.effective_date, {"reversal_of": reversed_event.canonical_dict()}, interest_free)
 
 
 # -- expiry ------------------------------------------------------------------------
@@ -365,6 +437,16 @@ def expire_stale_proposals_in_own_transaction(db: DbSession) -> list[MemberLoanD
 def _validate_proposal_fields(request: MemberLoanProposalCreateReq) -> Optional[Decimal]:
     event_type = request.event_type
     amount = None if request.amount is None else Decimal(request.amount)
+    if event_type in INTEREST_FREE_EVENT_TYPES:
+        if amount is None or amount <= 0:
+            raise MemberLoanRequestRefused(422, "Please enter an amount above $0.00.", code="amount_required")
+        if request.interest_free_loan_member not in ("lender", "yarden"):
+            raise MemberLoanRequestRefused(422, "Please choose whose interest-free loan this is.", code="interest_free_member_required")
+        if request.interest_election_choice is not None:
+            raise MemberLoanRequestRefused(422, "An interest choice belongs only to the 'Interest choice' change.")
+        return amount
+    if request.interest_free_loan_member is not None:
+        raise MemberLoanRequestRefused(422, "Only an interest-free loan names a member.")
     if event_type in EVENT_TYPES_THAT_CARRY_AN_AMOUNT:
         if amount is None or amount <= 0:
             raise MemberLoanRequestRefused(422, "Please enter an amount above $0.00.", code="amount_required")
@@ -433,18 +515,31 @@ def preview_member_loan_proposal(
     _refuse_if_month_locked(
         snapshot, statement_month_affected_by(None, event_type=request.event_type, effective_date=request.effective_date)
     )
-    candidate = EffectiveMemberLoanEvent(
-        event_id="preview",
-        event_type=request.event_type,
-        effective_date=request.effective_date,
-        application_order=0,
-        amount=amount,
-        interest_election_choice=request.interest_election_choice,
-    )
     try:
+        if request.event_type in INTEREST_FREE_EVENT_TYPES:
+            return preview_interest_free_candidate(snapshot, _interest_free_candidate("preview", request, amount))
+        candidate = EffectiveMemberLoanEvent(
+            event_id="preview",
+            event_type=request.event_type,
+            effective_date=request.effective_date,
+            application_order=0,
+            amount=amount,
+            interest_election_choice=request.interest_election_choice,
+        )
         return preview_member_loan_event(member_loan_terms(), snapshot.effective_engine_events(), candidate)
     except MemberLoanEventRejected as rejected:
         raise MemberLoanRequestRefused(422, rejected.plain_language_reason, code="cannot_be_applied")
+
+
+def _interest_free_candidate(event_id: str, request: MemberLoanProposalCreateReq, amount: Decimal) -> InterestFreeLoanEvent:
+    return InterestFreeLoanEvent(
+        event_id=event_id,
+        event_type=request.event_type,
+        member_role=request.interest_free_loan_member,
+        effective_date=request.effective_date,
+        amount=amount,
+        application_order=0,
+    )
 
 
 def next_member_loan_proposal_sequence(db: DbSession) -> int:
@@ -463,15 +558,18 @@ def append_proposed_member_loan_event(
 
     amount = None if request.amount is None else Decimal(request.amount)
     new_event_id = uuid.uuid4()
-    candidate = EffectiveMemberLoanEvent(
-        event_id=str(new_event_id),
-        event_type=request.event_type,
-        effective_date=request.effective_date,
-        application_order=0,
-        amount=amount,
-        interest_election_choice=request.interest_election_choice,
-    )
-    preview = preview_member_loan_event(member_loan_terms(), snapshot.effective_engine_events(), candidate)
+    if request.event_type in INTEREST_FREE_EVENT_TYPES:
+        preview = preview_interest_free_candidate(snapshot, _interest_free_candidate(str(new_event_id), request, amount))
+    else:
+        candidate = EffectiveMemberLoanEvent(
+            event_id=str(new_event_id),
+            event_type=request.event_type,
+            effective_date=request.effective_date,
+            application_order=0,
+            amount=amount,
+            interest_election_choice=request.interest_election_choice,
+        )
+        preview = preview_member_loan_event(member_loan_terms(), snapshot.effective_engine_events(), candidate)
     event = _append_event(
         db,
         caller,
@@ -481,6 +579,7 @@ def append_proposed_member_loan_event(
         effective_date=request.effective_date,
         amount=amount,
         interest_election_choice=request.interest_election_choice,
+        interest_free_loan_member_role=request.interest_free_loan_member,
         written_agreement_date=request.written_agreement_date,
         written_agreement_description=_clean_text(request.written_agreement_description),
         payment_reference=_clean_text(request.payment_reference),
@@ -516,6 +615,8 @@ def preview_member_loan_reversal_proposal(
         raise MemberLoanRequestRefused(409, "A reversal of this change is already waiting for approval.")
     _refuse_if_month_locked(snapshot, statement_month_affected_by(target))
     try:
+        if target.event_type in INTEREST_FREE_EVENT_TYPES:
+            return target, _interest_free_reversal_preview(snapshot, target)
         preview = preview_member_loan_reversal(member_loan_terms(), snapshot.effective_engine_events(), str(target.id))
     except MemberLoanEventRejected as rejected:
         raise MemberLoanRequestRefused(422, f"It cannot be reversed: {rejected.plain_language_reason}", code="cannot_be_applied")
@@ -636,6 +737,35 @@ def plain_event_name(event_type: str, members: MemberLoanMembers) -> str:
     return EVENT_TYPE_PLAIN_NAMES[event_type].format(lender=members.lender.display_name, yarden=members.yarden.display_name)
 
 
+INTEREST_FREE_PLAIN_NAME_TEMPLATES = {
+    INTEREST_FREE_LOAN_TO_COMPANY: "Interest-free loan from {member} to the company",
+    INTEREST_FREE_REPAYMENT_BY_COMPANY: "Interest-free loan repaid by the company to {member}",
+    INTEREST_FREE_LOAN_TO_MEMBER: "Interest-free loan from the company to {member}",
+    INTEREST_FREE_REPAYMENT_BY_MEMBER: "Interest-free loan repaid by {member} to the company",
+}
+
+
+def interest_free_member_name(member_role: Optional[str], members: MemberLoanMembers, *, legal: bool = False) -> str:
+    member = members.lender if member_role == "lender" else members.yarden
+    return member.legal_name if legal else member.display_name
+
+
+def interest_free_parties(member_role: str, direction: str, members: MemberLoanMembers, *, legal: bool = True) -> tuple[str, str]:
+    """(lender, borrower): the member and the company, in the loan's direction."""
+    member_name = interest_free_member_name(member_role, members, legal=legal)
+    company = "Big Whales AY LLC" if legal else "the company"
+    return (member_name, company) if direction == DIRECTION_MEMBER_TO_COMPANY else (company, member_name)
+
+
+def plain_event_name_of(event: MemberLoanEvent, members: MemberLoanMembers) -> str:
+    """The event's plain name; an interest-free one also says whose loan it is."""
+    if event.event_type in INTEREST_FREE_EVENT_TYPES:
+        return INTEREST_FREE_PLAIN_NAME_TEMPLATES[event.event_type].format(
+            member=interest_free_member_name(event.interest_free_loan_member_role, members)
+        )
+    return plain_event_name(event.event_type, members)
+
+
 def reversed_event_summary(snapshot: MemberLoanLedgerSnapshot, event: MemberLoanEvent, members: MemberLoanMembers) -> Optional[str]:
     if event.event_type != REVERSAL:
         return None
@@ -643,7 +773,7 @@ def reversed_event_summary(snapshot: MemberLoanLedgerSnapshot, event: MemberLoan
     if target is None:
         return None
     amount = f" of {format_money(Decimal(target.amount))}" if target.amount is not None else ""
-    return f"{plain_event_name(target.event_type, members)}{amount} on {format_short_date(target.effective_date)}"
+    return f"{plain_event_name_of(target, members)}{amount} on {format_short_date(target.effective_date)}"
 
 
 def proposals_waiting_for(snapshot: MemberLoanLedgerSnapshot, username: str) -> int:

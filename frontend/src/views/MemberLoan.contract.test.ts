@@ -223,6 +223,7 @@ beforeEach(() => {
     original_principal_at_start: "30410.00",
     proposals_waiting_for_you: 1,
     proposals_waiting_for_other_member: 0,
+    interest_free_balances: [],
   });
   api.proposals.mockResolvedValue([proposal()]);
   api.ledger.mockResolvedValue([]);
@@ -354,6 +355,49 @@ describe("the Member Loan page", () => {
     const { wrapper } = await mountPage("/member-loan/approvals/p1");
     expect(wrapper.find('[data-testid="member-loan.waiting"]').exists()).toBe(true);
     expect(wrapper.find("#proposal-p1").classes()).toContain("border-primary");
+  });
+
+  it("shows the interest-free balances apart from the loan, and no capital-account total", async () => {
+    api.summary.mockResolvedValue({
+      ...(await api.summary("2026-12-15")),
+      buckets: buckets("31166.01", { lender_capital_credited: "-10000.00" }),
+      interest_free_balances: [
+        { member_role: "yarden", member_display_name: "Yarden", direction: "member_to_company", balance: "2500.00", plain_description: "Owed by the company to Yarden" },
+      ],
+    });
+    const { wrapper } = await mountPage();
+    expect(wrapper.find('[data-testid="member-loan.buckets"]').text()).not.toContain("capital account");
+    expect(wrapper.find('[data-testid="member-loan.buckets"]').text()).not.toContain("10,000");
+    const balances = wrapper.findAll('[data-testid="member-loan.interest-free-balance"]');
+    expect(balances.map((b) => b.findAll("span, strong").map((part) => part.text()))).toEqual([["Owed by the company to Yarden", "$2,500.00"]]);
+  });
+
+  it("proposes an interest-free loan for the member chosen, showing only its balance", async () => {
+    api.preview.mockResolvedValue({
+      ...preview(),
+      interest_free_member_role: "yarden",
+      interest_free_direction: "member_to_company",
+      interest_free_balance_before: "0.00",
+      interest_free_balance_after: "2500.00",
+    });
+    api.startChangeSigning.mockResolvedValue(signingRequest({ signing_purpose: "propose_change", document_id: null }));
+    const { wrapper } = await mountPage("/member-loan?tab=propose");
+    expect(wrapper.find('[data-testid="member-loan.interest-free-member"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="member-loan.type-interest_free_loan_to_company"]').setValue(true);
+    await wrapper.find('[data-testid="member-loan.interest-free-member-yarden"]').setValue(true);
+    expect(wrapper.find('[data-testid="member-loan.type-help"]').text()).toMatch(/Interest-free \(0%\)/);
+    await wrapper.find('[data-testid="member-loan.amount-input"]').setValue("2500");
+    await wrapper.find('[data-testid="member-loan.date-input"]').setValue("2026-12-10");
+    await wrapper.find('[data-testid="member-loan.propose-form"]').trigger("submit");
+    await flushPromises();
+    expect(api.preview).toHaveBeenCalledWith(
+      expect.objectContaining({ event_type: "interest_free_loan_to_company", interest_free_loan_member: "yarden", amount: "2500.00" }),
+    );
+    expect(wrapper.find('[data-testid="member-loan.preview-interest-free"]').text()).toBe("Interest-free loan balance: $0.00 → $2,500.00");
+    expect(wrapper.find('[data-testid="member-loan.preview"] [data-testid="member-loan.buckets"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="member-loan.propose-form"]').trigger("submit");
+    await flushPromises();
+    expect(api.startChangeSigning).toHaveBeenCalledWith(expect.objectContaining({ interest_free_loan_member: "yarden" }));
   });
 
   it("checks the figures, then sends the amount exactly as typed", async () => {

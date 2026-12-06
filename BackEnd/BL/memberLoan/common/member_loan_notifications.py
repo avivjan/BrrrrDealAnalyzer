@@ -37,7 +37,7 @@ from BL.memberLoan.common.member_loan_ledger_service import (
     MemberLoanLedgerSnapshot,
     append_member_loan_audit_entry,
     load_member_loan_ledger_snapshot,
-    plain_event_name,
+    plain_event_name_of,
     reversed_event_summary,
 )
 from BL.memberLoan.common.member_loan_settings import LOAN_TIME_ZONE, MemberLoanSettings, load_member_loan_settings
@@ -78,7 +78,7 @@ def _bucket_rows(before: dict, after: dict, lender_name: str) -> list[tuple[str,
 
 
 def _event_detail_lines(snapshot: MemberLoanLedgerSnapshot, event: MemberLoanEvent, members: MemberLoanMembers) -> list[str]:
-    lines = [f"Change: {plain_event_name(event.event_type, members)}"]
+    lines = [f"Change: {plain_event_name_of(event, members)}"]
     if event.event_type == REVERSAL:
         summary = reversed_event_summary(snapshot, event, members)
         lines.append(f"It reverses: {summary or 'an earlier change'}")
@@ -120,7 +120,7 @@ def compose_member_loan_notification(
 ) -> MemberLoanNotificationMessage:
     proposer = members.by_username(event.proposed_by_username) or members.lender
     counterparty = members.other_than(proposer)
-    change_name = plain_event_name(event.event_type, members)
+    change_name = plain_event_name_of(event, members)
     amount_text = f" of {format_money(Decimal(event.amount))}" if event.amount is not None else ""
     when = format_long_date(event.effective_date)
     decision = snapshot.decisions_by_event_id.get(event.id)
@@ -156,7 +156,14 @@ def compose_member_loan_notification(
         raise member_loan_mail_transport.MemberLoanEmailNotSent(f"no e-mail address configured for {', '.join(missing)}")
 
     detail_lines = _event_detail_lines(snapshot, event, members)
-    bucket_rows = _bucket_rows(preview["buckets_before"], preview["buckets_after"], members.lender.display_name)
+    if preview.get("interest_free_direction"):  # it moves only its own interest-free balance, never the 1% loan
+        bucket_rows = [(
+            "Interest-free loan balance",
+            format_money(Decimal(preview["interest_free_balance_before"])),
+            format_money(Decimal(preview["interest_free_balance_after"])),
+        )]
+    else:
+        bucket_rows = _bucket_rows(preview["buckets_before"], preview["buckets_after"], members.lender.display_name)
     warning = YARDEN_INCREASE_WARNING.format(yarden=members.yarden.display_name) if (
         event.event_type == YARDEN_ADDITIONAL_WITHDRAWAL_INCREASE
     ) else None

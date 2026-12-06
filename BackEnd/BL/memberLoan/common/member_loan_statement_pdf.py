@@ -399,7 +399,15 @@ def _notes(document: dict, sent_line: Optional[str]) -> list:
     if sent_line:
         body.append(_p(sent_line, FINE_PRINT))
     body.append(_p(f"Engine version {document['engine_version']}. Ledger fingerprint: {document['ledger_fingerprint']}", FINE_PRINT))
-    return _section(6, "Notes", body)
+    return _section(7 if document.get("interest_free_loan_lines") else 6, "Notes", body)
+
+
+def _interest_free_loans(document: dict) -> list:
+    """Only in a month with an interest-free change or balance; the 1% loan's figures never include it."""
+    lines = document.get("interest_free_loan_lines") or []
+    if not lines:
+        return []
+    return _section(6, "Interest-free loans", [_p(line, BULLET) for line in lines])
 
 
 # -- page furniture ------------------------------------------------------------------
@@ -508,6 +516,7 @@ def render_member_loan_statement_pdf(document: dict, *, sent_line: Optional[str]
     story += _interest(document)
     story += _debt(document)
     story += _how_it_works(document)
+    story += _interest_free_loans(document)
     story += _notes(document, sent_line)
     pdf.build(story)
     return buffer.getvalue()

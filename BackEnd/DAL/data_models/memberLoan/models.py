@@ -59,6 +59,8 @@ class MemberLoanEvent(Base):
     effective_date = Column(Date, nullable=False, index=True)
     amount = Column(Numeric(14, 2), nullable=True)
     interest_election_choice = Column(String(16), nullable=True)
+    # Whose interest-free loan this is (tasks/todo/MemberLoanInterestFreeLoans.md); NULL for every other type.
+    interest_free_loan_member_role = Column(String(16), nullable=True)  # "lender" | "yarden"
     written_agreement_date = Column(Date, nullable=True)
     written_agreement_description = Column(String(500), nullable=True)
     payment_reference = Column(String(200), nullable=True)

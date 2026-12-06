@@ -778,6 +778,17 @@ decisions and tests are in [`tasks/todo/MemberLoan.md`](tasks/todo/MemberLoan.md
   every month counted as 30 days (30/360). A change on any day splits the month into stretches,
   each `balance × 1% × days/30`, rounded half-up to the cent. On the 1st the interest is added to
   the debt, or paid in cash if Aviv chose so. Interest keeps running after maturity.
+- **Interest-free loans, both ways** ([`tasks/todo/MemberLoanInterestFreeLoans.md`](tasks/todo/MemberLoanInterestFreeLoans.md)).
+  Either member may propose that Aviv or Yarden lends the company money with no interest, or that
+  the company lends Aviv or Yarden money with no interest, and each repayment. Each is its own balance
+  (`member_loan_interest_free_balances.py`) and never touches the 1% loan's figures; a repayment can
+  never exceed what is still owed. Its signed Loan Change Record is the loan agreement: lender and
+  borrower, 0%, repayable at any time and within 30 days of a written demand. The member signs
+  personally, the other member for the company. Today lists the balances still owed; a statement adds
+  an "Interest-free loans" section only in a month with a change or a balance.
+- **The Lender's capital account** (credited by Yarden's contributions under §7, debited by Yarden's
+  withdrawals under §7A) is still calculated, but only the event's own sentence and Change Record show
+  it, so a past §7A withdrawal is not repeated on every statement.
 - **History cannot be rewritten.** Postgres triggers refuse UPDATE and DELETE on the loan tables;
   proposals, decisions and audit entries are SHA-256 hash-chained (`GET /member-loan/integrity`).
   A month locks once its statement is sent.

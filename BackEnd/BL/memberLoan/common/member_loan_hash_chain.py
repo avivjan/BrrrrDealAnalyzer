@@ -18,6 +18,11 @@ from typing import Any, Iterable
 
 GENESIS_HASH = "0" * 64
 
+# Columns added to a hash-chained table after rows were already written. A row
+# hashes them only when they are set, so the rows written before the column
+# existed still verify, and setting one on such a row is still detected.
+COLUMNS_HASHED_ONLY_WHEN_SET = frozenset({"interest_free_loan_member_role"})
+
 
 def _hash_ready(value: Any) -> Any:
     if isinstance(value, Decimal):
@@ -46,6 +51,7 @@ def compute_row_hash(row: Any, hash_column_name: str) -> str:
         column.name: getattr(row, column.key)
         for column in row.__table__.columns
         if column.name != hash_column_name
+        and not (column.name in COLUMNS_HASHED_ONLY_WHEN_SET and getattr(row, column.key) is None)
     }
     return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
 
